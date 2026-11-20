@@ -1,0 +1,11 @@
+{
+  "name": "folio-notes-pairing-api",
+  "private": true,
+  "version": "1.0.0",
+  "engines": {
+    "node": "22.x"
+  },
+  "dependencies": {
+    "firebase-admin": "^13.4.0"
+  }
+}
