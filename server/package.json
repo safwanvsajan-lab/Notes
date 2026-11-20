@@ -6,7 +6,7 @@
     "node": "22.x"
   },
   "scripts": {
-    "build": "tsc --noEmit"
+    "typecheck": "tsc --noEmit"
   },
   "dependencies": {
     "firebase-admin": "^13.4.0"
