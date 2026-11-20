@@ -1,0 +1,111 @@
+name: Build iOS IPA
+# Force rebuild on latest security fixes
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  build-ios:
+    name: Build Unsigned iOS IPA
+    runs-on: macos-15
+    env:
+      CI: "1"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Install dependencies
+        run: npm install --legacy-peer-deps --no-audit --no-fund
+
+      - name: TypeScript check
+        run: npx tsc --noEmit
+
+      - name: Expo prebuild (iOS)
+        run: npx expo prebuild --platform ios --no-install
+
+      - name: Install CocoaPods
+        working-directory: ios
+        run: pod install --repo-update
+
+      - name: Patch fmt source for modern Apple Clang
+        working-directory: ios
+        run: |
+          find Pods/fmt/include/fmt -type f -name '*.h' -exec chmod u+w {} +
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          root = Path("Pods/fmt/include/fmt")
+          files = list(root.rglob("*.h"))
+          changed = 0
+          for p in files:
+              s = p.read_text()
+              s2 = s.replace("#elif defined(__apple_build_version__) && __apple_build_version__ < 14000029L", "#elif defined(__apple_build_version__)")
+              s2 = re.sub(r"#\s*define\s+FMT_USE_CONSTEVAL\s+1", "#define FMT_USE_CONSTEVAL 0", s2)
+              s2 = re.sub(r"#\s*define\s+FMT_USE_CONSTEXPR\s+1", "#define FMT_USE_CONSTEXPR 0", s2)
+              if s2 != s:
+                  p.write_text(s2)
+                  changed += 1
+          if changed == 0:
+              raise SystemExit("No fmt compatibility definitions were patched")
+          print(f"Patched {changed} fmt header(s)")
+          PY
+          python3 - <<'PY'
+          from pathlib import Path
+          for p in Path("Pods/Target Support Files/fmt").glob("*.xcconfig"):
+              with p.open("a") as fh:
+                  fh.write("\nCLANG_CXX_LANGUAGE_STANDARD = c++17\n")
+                  fh.write("GCC_PREPROCESSOR_DEFINITIONS = $(inherited) FMT_USE_CONSTEVAL=0 FMT_USE_CONSTEXPR=0\n")
+          PY
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("Pods/fmt/include/fmt/base.h")
+          s = p.read_text()
+          s2 = s.replace(
+              "constexpr auto is_constant_evaluated(bool default_value = false) noexcept",
+              "inline auto is_constant_evaluated(bool default_value = false) noexcept"
+          )
+          if s2 == s:
+              raise SystemExit("fmt/base.h is_constant_evaluated signature was not found")
+          p.write_text(s2)
+          print("Patched fmt/base.h is_constant_evaluated to non-constexpr")
+          PY
+
+      - name: Verify generated fmt flags
+        working-directory: ios
+        run: |
+          grep -R "FMT_USE_CONSTEVAL" "Pods/Target Support Files/fmt" || true
+          grep -R "FMT_USE_CONSTEXPR" "Pods/Target Support Files/fmt" || true
+
+      - name: Build unsigned iOS app
+        run: |
+          WORKSPACE=$(find ios -maxdepth 1 -name "*.xcworkspace" -print -quit)
+          SCHEME=$(basename "$WORKSPACE" .xcworkspace)
+          xcodebuild -workspace "$WORKSPACE" -scheme "$SCHEME" -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath ios/build CODE_SIGN_IDENTITY="" CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=NO build
+
+      - name: Package unsigned IPA
+        run: |
+          set -e
+          APP_PATH=$(find ios/build/Build/Products/Release-iphoneos -maxdepth 1 -name "*.app" -print -quit)
+          test -n "$APP_PATH"
+          rm -rf ios/build/Payload
+          mkdir -p ios/build/Payload
+          cp -R "$APP_PATH" ios/build/Payload/
+          cd ios/build
+          zip -qry Notes-unsigned.ipa Payload
+
+      - name: Upload Notes.ipa
+        uses: actions/upload-artifact@v4
+        with:
+          name: Notes-iOS-IPA
+          path: ios/build/Notes-unsigned.ipa
+          if-no-files-found: error

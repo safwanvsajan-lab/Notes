@@ -1,0 +1,46 @@
+name: Build Android APK
+
+# Keep Android builds manual; pushes to main trigger the iOS IPA workflow only.
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: Build Release Android APK
+    runs-on: ubuntu-latest
+    env:
+      CI: "1"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Install dependencies
+        run: npm install --legacy-peer-deps --no-audit --no-fund
+      - name: Patch NitroModules & QuickCrypto AGP version for Expo SDK 52 (Gradle 8.10.2)
+        run: |
+          sed -i.bak 's/com.android.tools.build:gradle:8.13.0/com.android.tools.build:gradle:8.6.0/g' node_modules/react-native-nitro-modules/android/build.gradle || true
+          sed -i.bak 's/com.android.tools.build:gradle:8.12.2/com.android.tools.build:gradle:8.6.0/g' node_modules/react-native-quick-crypto/android/build.gradle || true
+      - name: TypeScript check
+        run: npx tsc --noEmit
+      - name: Expo prebuild (Android)
+        run: npx expo prebuild --platform android --non-interactive
+      - name: Build release APK
+        working-directory: android
+        run: ./gradlew assembleRelease --no-daemon
+      - name: Collect APK
+        run: |
+          mkdir -p out
+          cp android/app/build/outputs/apk/release/app-release.apk out/Notes.apk
+      - name: Upload Notes.apk
+        uses: actions/upload-artifact@v4
+        with:
+          name: Notes-Android-APK
+          path: out/Notes.apk

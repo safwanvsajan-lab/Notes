@@ -1,0 +1,70 @@
+{
+  "expo": {
+    "name": "Notes",
+    "slug": "notes",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "newArchEnabled": false,
+    "plugins": [
+      [
+        "expo-build-properties",
+        {
+          "ios": {
+            "useFrameworks": "static"
+          },
+          "android": {
+            "ndkVersion": "27.0.12077973"
+          }
+        }
+      ],
+      "@react-native-firebase/app",
+      "./plugins/withNotifeeMaven.js",
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Allow Folio Notes to capture disappearing encrypted Snaps.",
+          "microphonePermission": "Allow Folio Notes to record audio in video Snaps.",
+          "recordAudioAndroid": true
+        }
+      ],
+      [
+        "expo-secure-store",
+        {
+          "faceIDPermission": "Allow Folio Notes to use Face ID to protect your private vault."
+        }
+      ]
+    ],
+    "ios": {
+      "bundleIdentifier": "com.notes.private",
+      "googleServicesFile": "./config/firebase/ios/GoogleService-Info.plist",
+      "infoPlist": {
+        "ITSAppUsesNonExemptEncryption": false,
+        "NSCameraUsageDescription": "Notes uses the camera to capture encrypted photos and videos.",
+        "NSMicrophoneUsageDescription": "Notes uses the microphone to record encrypted voice messages.",
+        "NSFaceIDUsageDescription": "Notes uses Face ID to unlock your private vault.",
+        "NSPhotoLibraryUsageDescription": "Notes accesses your photo library to send encrypted media."
+      }
+    },
+    "android": {
+      "package": "com.notes.privateapp",
+      "googleServicesFile": "./config/firebase/android/google-services.json",
+      "permissions": [
+        "android.permission.CAMERA",
+        "android.permission.RECORD_AUDIO",
+        "android.permission.USE_BIOMETRIC",
+        "android.permission.USE_FINGERPRINT"
+      ],
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#FBF9F4"
+      }
+    },
+    "extra": {
+      "eas": {
+        "projectId": "e76f8959-5796-45c1-b6ef-96dec8148a12"
+      }
+    },
+    "owner": "brokenkeyboards-team",
+    "icon": "./assets/icon.png"
+  }
+}

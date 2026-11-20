@@ -1,0 +1,207 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isPrivatePairMember() {
+      let configPath = /databases/$(database)/documents/privatePair/config;
+      return isAuthenticated() &&
+        exists(configPath) &&
+        get(configPath).data.members.size() == 2 &&
+        request.auth.uid in get(configPath).data.members &&
+        get(configPath).data.devices[request.auth.uid] == request.auth.token.deviceId;
+    }
+
+    function isAuthorizedParticipant(roomId) {
+      let room = get(/databases/$(database)/documents/conversations/$(roomId)).data;
+      return isPrivatePairMember() &&
+        room.participants.size() == 2 &&
+        room.participants == get(/databases/$(database)/documents/privatePair/config).data.members &&
+        room.authorizedDevices[request.auth.uid] == request.auth.token.deviceId &&
+        request.auth.uid in room.participants;
+    }
+
+    match /privatePair/config {
+      // Allow an authenticated first-time device to discover that pairing has
+      // not been configured yet. Once the document exists, only the two
+      // device-bound pair members can read it.
+      allow get: if isPrivatePairMember() ||
+        (isAuthenticated() &&
+         !exists(/databases/$(database)/documents/privatePair/config));
+      allow list: if false;
+      allow write: if false;
+    }
+
+    match /conversations/{roomId} {
+      allow read: if isAuthorizedParticipant(roomId);
+      allow create: if isPrivatePairMember() &&
+        request.resource.data.participants.size() == 2 &&
+        request.resource.data.participants == get(/databases/$(database)/documents/privatePair/config).data.members &&
+        request.resource.data.authorizedDevices[request.auth.uid] == request.auth.token.deviceId;
+      allow update: if isAuthorizedParticipant(roomId) &&
+        request.resource.data.participants == resource.data.participants &&
+        request.resource.data.authorizedDevices == resource.data.authorizedDevices;
+
+      match /preKeyBundles/{deviceId} {
+        allow read: if isAuthorizedParticipant(roomId);
+        allow write: if isAuthorizedParticipant(roomId) &&
+          request.resource.data.userId == request.auth.uid &&
+          !('privateKey' in request.resource.data);
+      }
+
+      match /tokens/{userId} {
+        allow read: if isAuthorizedParticipant(roomId) && request.auth.uid == userId;
+        allow write: if isAuthorizedParticipant(roomId) && request.auth.uid == userId;
+      }
+
+      match /presence/{userId} {
+        allow read: if isAuthorizedParticipant(roomId);
+        allow write: if isAuthorizedParticipant(roomId) && request.auth.uid == userId;
+      }
+
+      match /messages/{messageId} {
+        allow read: if isAuthorizedParticipant(roomId);
+        allow create: if isAuthorizedParticipant(roomId) &&
+          request.resource.data.senderId == request.auth.uid &&
+          request.resource.data.recipientId is string &&
+          request.resource.data.recipientId != request.auth.uid &&
+          request.resource.data.recipientId in get(/databases/$(database)/documents/conversations/$(roomId)).data.participants &&
+          request.resource.data.ciphertext is string &&
+          !('plaintext' in request.resource.data);
+        allow update: if isAuthorizedParticipant(roomId) &&
+          request.resource.data.senderId == resource.data.senderId &&
+          request.resource.data.recipientId == resource.data.recipientId &&
+          request.resource.data.ciphertext == resource.data.ciphertext &&
+          request.resource.data.signalMessageType == resource.data.signalMessageType &&
+          (
+            request.resource.data.diff(resource.data).affectedKeys()
+              .hasOnly(['deliveryStatus', 'encryptedReactions', 'updatedAt']) ||
+            (
+              request.auth.uid == resource.data.recipientId &&
+              resource.data.snapState == 'unopened' &&
+              request.resource.data.snapState == 'opened' &&
+              request.resource.data.snapOpenedAt == request.time &&
+              request.resource.data.diff(resource.data).affectedKeys()
+                .hasOnly(['snapState', 'snapOpenedAt']) &&
+              existsAfter(/databases/$(database)/documents/conversations/$(roomId)/messages/$(messageId)/snapEvents/opened) &&
+              getAfter(/databases/$(database)/documents/conversations/$(roomId)/messages/$(messageId)/snapEvents/opened).data.type == 'opened' &&
+              getAfter(/databases/$(database)/documents/conversations/$(roomId)/messages/$(messageId)/snapEvents/opened).data.actorId == request.auth.uid
+            )
+          );
+        allow delete: if isAuthorizedParticipant(roomId);
+
+        match /snapEvents/{eventId} {
+          allow read: if isAuthorizedParticipant(roomId);
+          allow create: if isAuthorizedParticipant(roomId) &&
+            request.resource.data.keys().hasAll(['type', 'actorId', 'createdAt']) &&
+            request.resource.data.keys().hasOnly(['type', 'actorId', 'createdAt']) &&
+            request.resource.data.actorId == request.auth.uid &&
+            request.resource.data.createdAt == request.time &&
+            request.auth.uid == get(/databases/$(database)/documents/conversations/$(roomId)/messages/$(messageId)).data.recipientId &&
+            (
+              (
+                eventId == 'opened' &&
+                request.resource.data.type == 'opened' &&
+                get(/databases/$(database)/documents/conversations/$(roomId)/messages/$(messageId)).data.snapState == 'unopened' &&
+                getAfter(/databases/$(database)/documents/conversations/$(roomId)/messages/$(messageId)).data.snapState == 'opened'
+              ) ||
+              (
+                eventId == 'replayed' &&
+                request.resource.data.type == 'replayed' &&
+                get(/databases/$(database)/documents/conversations/$(roomId)/messages/$(messageId)).data.snapState == 'opened' &&
+                exists(/databases/$(database)/documents/conversations/$(roomId)/messages/$(messageId)/snapEvents/opened) &&
+                !exists(/databases/$(database)/documents/conversations/$(roomId)/messages/$(messageId)/snapEvents/replayed)
+              ) ||
+              (
+                eventId == 'saved' &&
+                request.resource.data.type == 'saved' &&
+                get(/databases/$(database)/documents/conversations/$(roomId)/messages/$(messageId)).data.snapState == 'opened' &&
+                exists(/databases/$(database)/documents/conversations/$(roomId)/messages/$(messageId)/snapEvents/opened) &&
+                !exists(/databases/$(database)/documents/conversations/$(roomId)/messages/$(messageId)/snapEvents/saved)
+              ) ||
+              (
+                eventId.matches('screenshot_[A-Za-z0-9_-]{1,80}') &&
+                request.resource.data.type == 'screenshot' &&
+                get(/databases/$(database)/documents/conversations/$(roomId)/messages/$(messageId)).data.snapState == 'opened' &&
+                exists(/databases/$(database)/documents/conversations/$(roomId)/messages/$(messageId)/snapEvents/opened)
+              )
+            );
+          allow update, delete: if false;
+        }
+      }
+
+      // Temporary encrypted media blobs. Each parent and ciphertext chunk
+      // expires after 31 days; only the paired devices can access the data.
+      match /attachments/{blobId} {
+        allow read: if isAuthorizedParticipant(roomId) &&
+          (request.auth.uid == resource.data.senderId ||
+           request.auth.uid == resource.data.recipientId);
+        allow create: if isAuthorizedParticipant(roomId) &&
+          request.resource.data.keys().hasAll([
+            'senderId', 'recipientId', 'chunkCount',
+            'encryptedByteLength', 'createdAt', 'expiresAt'
+          ]) &&
+          request.resource.data.keys().hasOnly([
+            'senderId', 'recipientId', 'chunkCount',
+            'encryptedByteLength', 'createdAt', 'expiresAt'
+          ]) &&
+          request.resource.data.senderId == request.auth.uid &&
+          request.resource.data.recipientId is string &&
+          request.resource.data.recipientId != request.auth.uid &&
+          request.resource.data.recipientId in get(/databases/$(database)/documents/privatePair/config).data.members &&
+          request.resource.data.chunkCount is int &&
+          request.resource.data.chunkCount >= 1 &&
+          request.resource.data.chunkCount <= 32 &&
+          request.resource.data.encryptedByteLength is int &&
+          request.resource.data.encryptedByteLength > 0 &&
+          request.resource.data.encryptedByteLength <= 8388672 &&
+          request.resource.data.createdAt == request.time &&
+          request.resource.data.expiresAt > request.time &&
+          request.resource.data.expiresAt <= request.time + duration.value(31, 'd');
+        allow update: if false;
+        allow delete: if isAuthorizedParticipant(roomId) &&
+          (request.auth.uid == resource.data.senderId ||
+           request.auth.uid == resource.data.recipientId);
+
+        match /chunks/{chunkId} {
+          allow read: if isAuthorizedParticipant(roomId) &&
+            request.time < get(/databases/$(database)/documents/conversations/$(roomId)/attachments/$(blobId)).data.expiresAt &&
+            (request.auth.uid == get(/databases/$(database)/documents/conversations/$(roomId)/attachments/$(blobId)).data.senderId ||
+             request.auth.uid == get(/databases/$(database)/documents/conversations/$(roomId)/attachments/$(blobId)).data.recipientId);
+          allow create: if isAuthorizedParticipant(roomId) &&
+            request.time < get(/databases/$(database)/documents/conversations/$(roomId)/attachments/$(blobId)).data.expiresAt &&
+            get(/databases/$(database)/documents/conversations/$(roomId)/attachments/$(blobId)).data.senderId == request.auth.uid &&
+            (
+              (
+                request.resource.data.keys().hasAll(['index', 'payload']) &&
+                request.resource.data.keys().hasOnly(['index', 'payload'])
+              ) ||
+              (
+                request.resource.data.keys().hasAll(['index', 'payload', 'expiresAt']) &&
+                request.resource.data.keys().hasOnly(['index', 'payload', 'expiresAt']) &&
+                request.resource.data.expiresAt == get(/databases/$(database)/documents/conversations/$(roomId)/attachments/$(blobId)).data.expiresAt
+              )
+            ) &&
+            request.resource.data.index is int &&
+            request.resource.data.index >= 0 &&
+            request.resource.data.index < get(/databases/$(database)/documents/conversations/$(roomId)/attachments/$(blobId)).data.chunkCount &&
+            chunkId.matches('^00(0[0-9]|[12][0-9]|3[01])$') &&
+            request.resource.data.payload is string &&
+            request.resource.data.payload.size() <= 500000;
+          allow update: if false;
+          allow delete: if isAuthorizedParticipant(roomId) &&
+            (request.auth.uid == get(/databases/$(database)/documents/conversations/$(roomId)/attachments/$(blobId)).data.senderId ||
+             request.auth.uid == get(/databases/$(database)/documents/conversations/$(roomId)/attachments/$(blobId)).data.recipientId);
+        }
+      }
+    }
+
+    match /privacyPolicy/{versionId} {
+      allow read: if true;
+      allow write: if false;
+    }
+  }
+}

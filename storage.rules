@@ -1,0 +1,30 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    function isAuthorizedRoomDevice(roomId) {
+      let pair = firestore.get(/databases/(default)/documents/privatePair/config).data;
+      let room = firestore.get(/databases/(default)/documents/conversations/$(roomId)).data;
+      return request.auth != null &&
+        pair.members.size() == 2 &&
+        request.auth.uid in pair.members &&
+        pair.devices[request.auth.uid] == request.auth.token.deviceId &&
+        room.participants.size() == 2 &&
+        room.participants == pair.members &&
+        room.authorizedDevices[request.auth.uid] == request.auth.token.deviceId &&
+        request.auth.uid in room.participants;
+    }
+
+    match /encrypted_media/{roomId}/{blobId} {
+      allow read, delete: if isAuthorizedRoomDevice(roomId);
+      allow write: if isAuthorizedRoomDevice(roomId) &&
+        request.resource.size < 50 * 1024 * 1024 &&
+        request.resource.contentType == 'application/octet-stream' &&
+        request.resource.name.matches('encrypted_media/' + roomId + '/[^/]+\\.bin');
+    }
+
+    match /private_gifs/{gifFile} {
+      allow read: if request.auth != null;
+      allow write: if false;
+    }
+  }
+}
