@@ -5,7 +5,14 @@
   "engines": {
     "node": "22.x"
   },
+  "scripts": {
+    "build": "tsc --noEmit"
+  },
   "dependencies": {
     "firebase-admin": "^13.4.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.30",
+    "typescript": "^5.6.3"
   }
 }
