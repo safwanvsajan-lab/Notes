@@ -16,7 +16,7 @@ usage and limits can change; check the current plan page before deployment:
 
 1. Sign in to Vercel with GitHub and import this repository:
    https://github.com/safwanvsajan-lab/Notes
-2. Select the branch `free-pairing-backend`.
+2. Deploy the branch `free-pairing-backend`. If the import screen does not let you choose it, open Project Settings → Git and set the Production Branch to `free-pairing-backend`, then trigger a deployment from that branch.
 3. Set the **Root Directory** to `server`.
 4. Use the Node.js 22 runtime. No custom build command is required.
 5. In Project Settings → Environment Variables, add these variables to the
