@@ -5,4 +5,4 @@
  * Do not put Firebase service-account credentials or private keys here.
  */
 export const PAIRING_API_BASE_URL =
-  'https://YOUR-VERCEL-PROJECT.vercel.app/api/pairing';
+  'https://notes-server-tawny.vercel.app/api/pairing';
