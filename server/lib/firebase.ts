@@ -45,7 +45,11 @@ export function getFirebaseAdminServices(): FirebaseAdminServices {
   const existing = getApps().find((candidate) => candidate.name === APP_NAME);
   const app = existing ?? initializeApp(
     {
-      credential: cert(serviceAccount),
+      credential: cert({
+        projectId: serviceAccount.project_id,
+        clientEmail: serviceAccount.client_email,
+        privateKey: serviceAccount.private_key,
+      }),
       projectId,
     },
     APP_NAME
