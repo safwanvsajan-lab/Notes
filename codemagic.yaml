@@ -1,0 +1,97 @@
+workflows:
+  ios-unsigned:
+    name: Folio Notes - Unsigned iOS IPA
+    max_build_duration: 120
+    instance_type: mac_mini_m2
+    environment:
+      xcode: 16.2
+      cocoapods: default
+      node: 20.18.3
+      vars:
+        CI: "1"
+    scripts:
+      - name: Install JavaScript dependencies
+        script: |
+          npm install --legacy-peer-deps --no-audit --no-fund
+
+      - name: TypeScript check
+        script: |
+          npx tsc --noEmit
+
+      - name: Generate iOS native project
+        script: |
+          npx expo prebuild --platform ios --no-install
+
+      - name: Install CocoaPods
+        script: |
+          cd ios
+          pod install --repo-update
+
+      - name: Patch fmt source for modern Apple Clang
+        script: |
+          set -e
+          cd ios
+          find Pods/fmt/include/fmt -type f -name '*.h' -exec chmod u+w {} +
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          root = Path("Pods/fmt/include/fmt")
+          files = list(root.rglob("*.h"))
+          changed = 0
+          for p in files:
+              s = p.read_text()
+              s2 = s.replace(
+                  "#elif defined(__apple_build_version__) && __apple_build_version__ < 14000029L",
+                  "#elif defined(__apple_build_version__)"
+              )
+              s2 = re.sub(r"#\\s*define\\s+FMT_USE_CONSTEVAL\\s+1", "#define FMT_USE_CONSTEVAL 0", s2)
+              s2 = re.sub(r"#\\s*define\\s+FMT_USE_CONSTEXPR\\s+1", "#define FMT_USE_CONSTEXPR 0", s2)
+              if s2 != s:
+                  p.write_text(s2)
+                  changed += 1
+          if changed == 0:
+              raise SystemExit("No fmt compatibility definitions were patched")
+          print(f"Patched {changed} fmt header(s)")
+          PY
+          python3 - <<'PY'
+          from pathlib import Path
+          for p in Path("Pods/Target Support Files/fmt").glob("*.xcconfig"):
+              with p.open("a") as fh:
+                  fh.write("\\nCLANG_CXX_LANGUAGE_STANDARD = c++17\\n")
+                  fh.write("GCC_PREPROCESSOR_DEFINITIONS = $(inherited) FMT_USE_CONSTEVAL=0 FMT_USE_CONSTEXPR=0\\n")
+          PY
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("Pods/fmt/include/fmt/base.h")
+          s = p.read_text()
+          s2 = s.replace(
+              "constexpr auto is_constant_evaluated(bool default_value = false) noexcept",
+              "inline auto is_constant_evaluated(bool default_value = false) noexcept"
+          )
+          if s2 == s:
+              raise SystemExit("fmt/base.h is_constant_evaluated signature was not found")
+          p.write_text(s2)
+          print("Patched fmt/base.h is_constant_evaluated to non-constexpr")
+          PY
+
+      - name: Build unsigned iOS app
+        script: |
+          set -e
+          WORKSPACE=$(find ios -maxdepth 1 -name "*.xcworkspace" -print -quit)
+          test -n "$WORKSPACE"
+          SCHEME=$(basename "$WORKSPACE" .xcworkspace)
+          xcodebuild -workspace "$WORKSPACE" -scheme "$SCHEME" -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath ios/build CODE_SIGN_IDENTITY="" CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=NO build
+
+      - name: Package unsigned IPA
+        script: |
+          set -e
+          APP_PATH=$(find ios/build/Build/Products/Release-iphoneos -maxdepth 1 -name "*.app" -print -quit)
+          test -n "$APP_PATH"
+          rm -rf ios/build/Payload
+          mkdir -p ios/build/Payload
+          cp -R "$APP_PATH" ios/build/Payload/
+          cd ios/build
+          zip -qry Notes-unsigned.ipa Payload
+
+    artifacts:
+      - ios/build/Notes-unsigned.ipa
