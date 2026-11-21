@@ -26,15 +26,15 @@ workflows:
         script: |
           echo "sdk.dir=$ANDROID_SDK_ROOT" > "$CM_BUILD_DIR/android/local.properties"
 
-      - name: Build installable debug APK
+      - name: Build standalone release APK
         script: |
           set -e
           cd android
           chmod +x gradlew
-          ./gradlew --no-daemon :app:assembleDebug
+          ./gradlew --no-daemon :app:assembleRelease
 
     artifacts:
-      - android/app/build/outputs/apk/debug/*.apk
+      - android/app/build/outputs/apk/release/*.apk
 
   ios-unsigned:
     name: Folio Notes - Unsigned iOS IPA
