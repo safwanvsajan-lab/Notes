@@ -12,31 +12,51 @@ export class MessagingService {
   ) {}
 
   async preparePrivatePairSession(): Promise<void> {
-    await FirebaseClient.ensurePrivatePairRoom(this.roomId);
-    if (!FirebaseClient.currentUserId) throw new Error('Authentication required.');
+    let stage = 'checking the private conversation';
+    try {
+      await FirebaseClient.ensurePrivatePairRoom(this.roomId);
+      if (!FirebaseClient.currentUserId) throw new Error('Authentication required.');
 
-    // Both devices can enter the chat at nearly the same time. The peer may
-    // therefore not have published its public pre-key bundle yet. Retry the
-    // read for a short bounded window instead of failing the chat on a race.
-    await this.publishLocalPreKeyBundle();
+      // Both devices can enter the chat at nearly the same time. The peer may
+      // therefore not have published its public pre-key bundle yet. Retry only
+      // that expected race; surface crypto/runtime errors immediately.
+      stage = 'generating and publishing this device’s Signal pre-key bundle';
+      await this.publishLocalPreKeyBundle();
 
-    const peerUid = await FirebaseClient.getPeerUid();
-    let lastError: unknown;
-    for (let attempt = 0; attempt < 20; attempt += 1) {
-      try {
-        const bundle = await FirebaseClient.getPeerPreKeyBundle(this.roomId, peerUid);
+      stage = 'looking up the paired user';
+      const peerUid = await FirebaseClient.getPeerUid();
+      let lastError: unknown;
+
+      for (let attempt = 0; attempt < 20; attempt += 1) {
+        let bundle: PublicPreKeyBundleDTO;
+        try {
+          stage = 'fetching the paired device’s public pre-key bundle';
+          bundle = await FirebaseClient.getPeerPreKeyBundle(this.roomId, peerUid);
+        } catch (error) {
+          if (!(error instanceof Error) || error.message !== 'Peer has not published a pre-key bundle yet.') {
+            throw error;
+          }
+          lastError = error;
+          if (attempt === 19) break;
+          await new Promise((resolve) => setTimeout(resolve, 1500));
+          continue;
+        }
+
+        stage = 'establishing the encrypted Signal session';
         await this.signalEngine.establishSessionWithPeer(bundle);
         return;
-      } catch (error) {
-        lastError = error;
-        if (attempt === 19) break;
-        await new Promise((resolve) => setTimeout(resolve, 1500));
       }
-    }
 
-    throw lastError instanceof Error
-      ? lastError
-      : new Error('Peer secure session is not ready yet.');
+      throw lastError instanceof Error
+        ? lastError
+        : new Error('Peer secure session is not ready yet.');
+    } catch (error) {
+      const detail = error instanceof Error
+        ? `${error.name}: ${error.message}`
+        : String(error);
+      console.error('Folio Notes secure-session setup failed at stage:', stage, error);
+      throw new Error(`Secure chat setup failed while ${stage}: ${detail}`);
+    }
   }
 
   async publishLocalPreKeyBundle(): Promise<void> {
