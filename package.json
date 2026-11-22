@@ -43,9 +43,9 @@
     "expo-screen-capture": "~7.0.1",
     "expo-camera": "~16.0.18",
     "expo-video": "~2.0.6",
-    "@craftzdog/react-native-buffer": "^6.0.5",
     "expo-secure-store": "~14.0.1",
-    "expo-crypto": "~14.0.2"
+    "expo-crypto": "~14.0.2",
+    "buffer": "^6.0.3"
   },
   "devDependencies": {
     "@babel/core": "^7.25.2",
