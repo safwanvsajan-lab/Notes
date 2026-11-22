@@ -1,14 +1,11 @@
 import 'react-native-get-random-values';
 import QuickCrypto, { install } from 'react-native-quick-crypto';
-import { Buffer as RuntimeBuffer } from '@craftzdog/react-native-buffer';
+import { Buffer as RuntimeBuffer } from 'buffer';
 
 // ---------------------------------------------------------------------------
-// 1. Pure-JS fallback for react-native-quick-base64 JSI globals.
-//    @craftzdog/react-native-buffer delegates Buffer.toString('base64') and
-//    Buffer.from(str, 'base64') to react-native-quick-base64, which calls
-//    global.base64FromArrayBuffer / global.base64ToArrayBuffer.
-//    If the QuickBase64 native module failed to install on iOS, both globals
-//    are undefined and every base64 call throws "undefined is not a function".
+// 1. Pure-JS fallback for optional react-native-quick-base64 JSI globals.
+//    The app's Buffer implementation below is pure JavaScript, so core
+//    identity/pre-key serialization does not depend on native Base64 JSI.
 // ---------------------------------------------------------------------------
 const B64_STD = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
 const B64_URL = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
@@ -170,9 +167,10 @@ class PatchedTextDecoder {
 install();
 
 // Ensure global.Buffer is always defined
-if (typeof (globalThis as any).Buffer === 'undefined') {
-  (globalThis as any).Buffer = RuntimeBuffer;
-}
+// Always use the pure-JS Buffer implementation. Some native Buffer builds
+// delegate Base64 conversion to optional JSI globals which may be missing
+// in a sideloaded Expo build.
+(globalThis as any).Buffer = RuntimeBuffer;
 
 // Re-assert base64 JSI fallbacks after install() just in case
 if (typeof (globalThis as any).base64FromArrayBuffer !== 'function') {
