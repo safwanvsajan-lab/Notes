@@ -3,6 +3,7 @@ import RNFS from 'react-native-fs';
 import { SignalE2EEEngine, PublicPreKeyBundleDTO } from '../crypto/SignalE2EEEngine';
 import { MediaCipher } from '../crypto/MediaCipher';
 import { FirebaseClient } from './FirebaseClient';
+import { DiagnosticLog } from './DiagnosticLog';
 import { DecryptedMessageContent, DeliveryStatus, EncryptedMediaDescriptor, SnapEvent, SnapEventType, SnapLifecycleState } from '../types';
 
 export class MessagingService {
@@ -13,37 +14,47 @@ export class MessagingService {
 
   async preparePrivatePairSession(): Promise<void> {
     let stage = 'checking the private conversation';
+    DiagnosticLog.record('secure_session_setup_started');
     try {
+      DiagnosticLog.record('private_pair_room_check_started');
       await FirebaseClient.ensurePrivatePairRoom(this.roomId);
+      DiagnosticLog.record('private_pair_room_check_succeeded');
       if (!FirebaseClient.currentUserId) throw new Error('Authentication required.');
 
       // Both devices can enter the chat at nearly the same time. The peer may
       // therefore not have published its public pre-key bundle yet. Retry only
       // that expected race; surface crypto/runtime errors immediately.
       stage = 'generating and publishing this device’s Signal pre-key bundle';
+      DiagnosticLog.record('local_prekey_publication_flow_started');
       await this.publishLocalPreKeyBundle();
+      DiagnosticLog.record('local_prekey_publication_flow_succeeded');
 
       stage = 'looking up the paired user';
       const peerUid = await FirebaseClient.getPeerUid();
+      DiagnosticLog.record('paired_user_lookup_succeeded');
       let lastError: unknown;
 
       for (let attempt = 0; attempt < 20; attempt += 1) {
         let bundle: PublicPreKeyBundleDTO;
         try {
           stage = 'fetching the paired device’s public pre-key bundle';
+          DiagnosticLog.record('peer_prekey_fetch_attempt', 'info', { attempt: attempt + 1 });
           bundle = await FirebaseClient.getPeerPreKeyBundle(this.roomId, peerUid);
         } catch (error) {
           if (!(error instanceof Error) || error.message !== 'Peer has not published a pre-key bundle yet.') {
             throw error;
           }
           lastError = error;
+          DiagnosticLog.record('peer_prekey_not_published_yet', 'warn', { attempt: attempt + 1 });
           if (attempt === 19) break;
           await new Promise((resolve) => setTimeout(resolve, 1500));
           continue;
         }
 
         stage = 'establishing the encrypted Signal session';
+        DiagnosticLog.record('signal_session_establishment_started');
         await this.signalEngine.establishSessionWithPeer(bundle);
+        DiagnosticLog.record('signal_session_established');
         return;
       }
 
@@ -54,6 +65,10 @@ export class MessagingService {
       const detail = error instanceof Error
         ? `${error.name}: ${error.message}`
         : String(error);
+      DiagnosticLog.record('secure_session_setup_failed', 'error', {
+        stage,
+        ...DiagnosticLog.errorDetails(error),
+      });
       console.error('Folio Notes secure-session setup failed at stage:', stage, error);
       throw new Error(`Secure chat setup failed while ${stage}: ${detail}`);
     }
@@ -62,8 +77,15 @@ export class MessagingService {
   async publishLocalPreKeyBundle(): Promise<void> {
     const uid = FirebaseClient.currentUserId;
     if (!uid) throw new Error('Authentication required.');
+    DiagnosticLog.record('local_signal_identity_initialization_started');
     const bundle = await this.signalEngine.initializeDeviceIdentity(uid);
+    DiagnosticLog.record('local_signal_identity_initialization_succeeded', 'info', {
+      deviceNumber: bundle.deviceId,
+      registrationNumber: bundle.registrationId,
+    });
+    DiagnosticLog.record('local_prekey_firestore_write_started');
     await FirebaseClient.publishPreKeyBundle(this.roomId, bundle);
+    DiagnosticLog.record('local_prekey_firestore_write_succeeded');
   }
 
   subscribeToEncryptedMessages(
