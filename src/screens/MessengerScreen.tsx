@@ -56,6 +56,7 @@ export const MessengerScreen: React.FC<MessengerScreenProps> = ({
   const [localPose, setLocalPose] = useState<StickmanPose>('idle');
   const [connectionState, setConnectionState] = useState<'connecting' | 'connected' | 'error'>('connecting');
   const [connectionError, setConnectionError] = useState<string | null>(null);
+  const [connectionAttempt, setConnectionAttempt] = useState(0);
   const signalEngine = useMemo(() => new SignalE2EEEngine(), []);
   const messaging = useMemo(() => new MessagingService(roomId, signalEngine), [roomId, signalEngine]);
   const localUid = FirebaseClient.currentUserId;
@@ -100,7 +101,19 @@ export const MessengerScreen: React.FC<MessengerScreenProps> = ({
     }
   };
 
+  const handleRetrySecureConnection = () => {
+    if (connectionState === 'connecting') return;
+    DiagnosticLog.record('secure_connection_retry_requested', 'info', {
+      attempt: connectionAttempt + 1,
+    });
+    setConnectionError(null);
+    setConnectionState('connecting');
+    setConnectionAttempt((current) => current + 1);
+  };
+
   useEffect(() => {
+    setConnectionState('connecting');
+    setConnectionError(null);
     let unsubscribe: (() => void) | undefined;
     let cancelled = false;
     DiagnosticLog.record('messenger_initialization_started', 'info', {
@@ -150,8 +163,12 @@ export const MessengerScreen: React.FC<MessengerScreenProps> = ({
         };
       } catch (error) {
         if (cancelled) return;
+        const rawErrorText = error instanceof Error ? error.message : String(error);
+        const displayErrorText = rawErrorText.includes('Peer has not published a pre-key bundle yet.')
+          ? "The other device's secure key is not published yet. Open Folio Notes on that device, unlock the chat, then tap Retry secure connection."
+          : rawErrorText;
         setConnectionState('error');
-        setConnectionError(error instanceof Error ? error.message : String(error));
+        setConnectionError(displayErrorText);
         DiagnosticLog.record(
           'messenger_initialization_failed',
           'error',
@@ -160,7 +177,7 @@ export const MessengerScreen: React.FC<MessengerScreenProps> = ({
       }
     })();
     return () => { cancelled = true; unsubscribe?.(); };
-  }, [messaging, roomId]);
+  }, [messaging, roomId, connectionAttempt]);
 
   // Subscribe to immutable server-side receipts for every Snap in the visible chat.
   useEffect(() => {
@@ -272,6 +289,11 @@ export const MessengerScreen: React.FC<MessengerScreenProps> = ({
   }, [activeSnapMessage?.id, messaging]);
 
   const sendEncryptedContent = async (content: ChatMessage['content']): Promise<string> => {
+    if (connectionState !== 'connected') {
+      const unavailable = new Error('Secure connection is not ready. Wait for E2EE Connected before sending.');
+      setConnectionError(unavailable.message);
+      throw unavailable;
+    }
     try {
       const recipientId = await FirebaseClient.getPeerUid();
       const id = await messaging.sendEncryptedPayload(recipientId, content);
@@ -507,26 +529,29 @@ export const MessengerScreen: React.FC<MessengerScreenProps> = ({
 
           <View style={styles.contactCenter}>
             <View style={styles.contactNameRow}>
-              <Text style={styles.contactName}>Ayla</Text>
-              <LockShieldIcon size={15} color={Palette.onlineEmerald} />
+              <Text style={styles.contactName}>Private Pair</Text>
+              <LockShieldIcon
+                size={15}
+                color={connectionState === 'connected' ? Palette.onlineEmerald : Palette.textMuted}
+              />
             </View>
             <View style={styles.statusRow}>
               <View
                 style={[
                   styles.statusDot,
-                  peerPose !== 'offline' && styles.statusDotOnline,
+                  connectionState === 'connected' && peerPose !== 'offline' && styles.statusDotOnline,
                 ]}
               />
               <Text style={styles.statusLabel}>
-                {peerPose === 'typing'
+                {connectionState === 'connecting'
+                  ? 'Connecting securely…'
+                  : connectionState === 'error'
+                  ? 'Secure connection unavailable'
+                  : peerPose === 'typing'
                   ? 'typing...'
                   : peerPose === 'selfie'
                   ? 'capturing snap...'
-                  : connectionState === 'connected'
-                  ? 'E2EE Connected'
-                  : connectionState === 'connecting'
-                  ? 'Connecting securely…'
-                  : 'Secure connection unavailable'}
+                  : 'E2EE Connected'}
               </Text>
             </View>
           </View>
@@ -551,6 +576,16 @@ export const MessengerScreen: React.FC<MessengerScreenProps> = ({
         {connectionError && (
           <View style={styles.connectionError}>
             <Text style={styles.connectionErrorText}>{connectionError}</Text>
+            {connectionState === 'error' && (
+              <Pressable
+                onPress={handleRetrySecureConnection}
+                style={styles.retryConnectionButton}
+                accessibilityRole="button"
+                accessibilityLabel="Retry secure connection"
+              >
+                <Text style={styles.retryConnectionText}>Retry secure connection</Text>
+              </Pressable>
+            )}
           </View>
         )}
 
@@ -623,6 +658,17 @@ export const MessengerScreen: React.FC<MessengerScreenProps> = ({
             )}
           />
 
+          {connectionState !== 'connected' && (
+            <Text style={styles.composerLockLabel}>
+              {connectionState === 'connecting'
+                ? 'Waiting for the secure connection…'
+                : 'Reconnect securely before sending messages.'}
+            </Text>
+          )}
+          <View
+            pointerEvents={connectionState === 'connected' ? 'auto' : 'none'}
+            style={connectionState === 'connected' ? undefined : styles.composerDisabled}
+          >
           <GlassComposer
             replyingTo={replyingTo}
             onClearReply={() => setReplyingTo(null)}
@@ -635,6 +681,7 @@ export const MessengerScreen: React.FC<MessengerScreenProps> = ({
             onSendVoiceRecording={handleSendVoice}
             onOpenAttachmentMenu={() => setCameraModalVisible(true)}
           />
+          </View>
         </View>
 
         <MessageContextSheet
@@ -758,6 +805,23 @@ const styles = StyleSheet.create({
   },
   connectionError: { marginHorizontal: Spacing.md, marginTop: 8, padding: 10, borderRadius: Radius.md, backgroundColor: 'rgba(244, 63, 94, 0.12)', borderWidth: 1, borderColor: 'rgba(244, 63, 94, 0.28)' },
   connectionErrorText: { color: Palette.dangerRose, fontSize: 11, lineHeight: 16 },
+  retryConnectionButton: {
+    alignSelf: 'flex-start',
+    marginTop: 8,
+    paddingHorizontal: 11,
+    paddingVertical: 7,
+    borderRadius: Radius.pill,
+    backgroundColor: 'rgba(255, 255, 255, 0.10)',
+  },
+  retryConnectionText: { color: Palette.textPrimary, fontSize: 11, fontWeight: '700' },
+  composerLockLabel: {
+    color: Palette.textMuted,
+    fontSize: 11,
+    textAlign: 'center',
+    paddingVertical: 7,
+    paddingHorizontal: Spacing.md,
+  },
+  composerDisabled: { opacity: 0.45 },
 
   moreDropdown: {
     position: 'absolute',
