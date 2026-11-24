@@ -59,7 +59,9 @@ export const DiagnosticLog = {
       const entry = {
         time: new Date().toISOString(),
         level,
-        event: redactText(event),
+        // Event names are fixed developer-defined labels, not user data.
+        // Do not run opaque-ID redaction on them: many diagnostic labels are long snake_case strings.
+        event: String(event).replace(/[^A-Za-z0-9_. -]/g, '').slice(0, 120),
         details: cleanDetails(details),
       };
       entries.push(JSON.stringify(entry));
