@@ -19,7 +19,7 @@ interface GlassComposerProps {
   replyingTo: QuotedReplyMetadata | null;
   onClearReply: () => void;
   onTypingChanged: (isTyping: boolean) => void;
-  onSendText: (text: string) => void;
+  onSendText: (text: string) => void | Promise<void>;
   onSendVoiceRecording: (durationMs: number, waveformPeaks: number[]) => void;
   onOpenAttachmentMenu: () => void;
 }
@@ -33,6 +33,7 @@ export const GlassComposer: React.FC<GlassComposerProps> = ({
   onOpenAttachmentMenu,
 }) => {
   const [text, setText] = useState('');
+  const [isSending, setIsSending] = useState(false);
   const [isRecording, setIsRecording] = useState(false);
   const [recordingSeconds, setRecordingSeconds] = useState(0);
   const [cancelledBySwipe, setCancelledBySwipe] = useState(false);
@@ -50,12 +51,20 @@ export const GlassComposer: React.FC<GlassComposerProps> = ({
     }, 2800);
   };
 
-  const handleSend = () => {
+  const handleSend = async () => {
     const trimmed = text.trim();
-    if (!trimmed) return;
-    onSendText(trimmed);
-    setText('');
-    onTypingChanged(false);
+    if (!trimmed || isSending) return;
+    setIsSending(true);
+    try {
+      await onSendText(trimmed);
+      // Clear the draft only after encryption and the Firestore write succeed.
+      setText('');
+      onTypingChanged(false);
+    } catch {
+      // Keep the user's draft visible so a failed secure send is never silently lost.
+    } finally {
+      setIsSending(false);
+    }
   };
 
   const startVoiceRecording = () => {
@@ -153,6 +162,7 @@ export const GlassComposer: React.FC<GlassComposerProps> = ({
         {text.trim().length > 0 ? (
           <Pressable
             onPress={handleSend}
+            disabled={isSending}
             style={[styles.iconCircleButton, styles.sendButtonActive]}
             accessibilityLabel="Send encrypted message"
           >
