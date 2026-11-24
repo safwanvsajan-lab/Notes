@@ -1,11 +1,18 @@
 import auth from '@react-native-firebase/auth';
 import firestore from '@react-native-firebase/firestore';
+import QuickCrypto from 'react-native-quick-crypto';
 import messaging from '@react-native-firebase/messaging';
 import { StickmanPose } from '../types';
 import { PublicPreKeyBundleDTO } from '../crypto/SignalE2EEEngine';
 import { DiagnosticLog } from './DiagnosticLog';
 
 export class FirebaseClient {
+  // Stable short hashes let us compare pairing paths across devices without
+  // putting raw Firebase UIDs or room IDs into a copied diagnostic log.
+  private static shortFingerprint(value: string): string {
+    return QuickCrypto.createHash('sha256').update(value).digest('hex').slice(0, 12);
+  }
+
   static get currentUserId(): string | null {
     return auth().currentUser?.uid ?? null;
   }
@@ -53,7 +60,10 @@ export class FirebaseClient {
   static async publishPreKeyBundle(roomId: string, bundle: PublicPreKeyBundleDTO): Promise<void> {
     const uid = this.currentUserId;
     if (!uid || uid !== bundle.userId) throw new Error('Cannot publish a pre-key bundle for another user.');
-    DiagnosticLog.record('firestore_local_prekey_write_started');
+    DiagnosticLog.record('firestore_local_prekey_write_started', 'info', {
+      roomFingerprint: this.shortFingerprint(roomId),
+      localUserFingerprint: this.shortFingerprint(uid),
+    });
     try {
       await firestore().doc(`conversations/${roomId}/preKeyBundles/${uid}`).set({
         userId: bundle.userId,
@@ -77,11 +87,17 @@ export class FirebaseClient {
   static async getPeerPreKeyBundle(roomId: string, peerUid: string): Promise<PublicPreKeyBundleDTO> {
     const config = await this.getPrivatePairConfig();
     if (!config.members.includes(peerUid) || peerUid === this.currentUserId) throw new Error('Invalid private-pair peer.');
-    DiagnosticLog.record('firestore_peer_prekey_read_started');
+    DiagnosticLog.record('firestore_peer_prekey_read_started', 'info', {
+      roomFingerprint: this.shortFingerprint(roomId),
+      localUserFingerprint: this.shortFingerprint(this.currentUserId ?? ''),
+      peerUserFingerprint: this.shortFingerprint(peerUid),
+    });
     try {
       const snap = await firestore().doc(`conversations/${roomId}/preKeyBundles/${peerUid}`).get();
       DiagnosticLog.record('firestore_peer_prekey_read_result', snap.exists ? 'info' : 'warn', {
         found: snap.exists,
+        roomFingerprint: this.shortFingerprint(roomId),
+        peerUserFingerprint: this.shortFingerprint(peerUid),
       });
       if (!snap.exists) throw new Error('Peer has not published a pre-key bundle yet.');
 
@@ -95,7 +111,11 @@ export class FirebaseClient {
       });
       return data as PublicPreKeyBundleDTO;
     } catch (error) {
-      DiagnosticLog.record('firestore_peer_prekey_read_failed', 'error', DiagnosticLog.errorDetails(error));
+      // A missing peer document is an expected pairing race, not a Firestore
+      // transport failure. The caller records the retry; keep logs actionable.
+      if (!(error instanceof Error) || error.message !== 'Peer has not published a pre-key bundle yet.') {
+        DiagnosticLog.record('firestore_peer_prekey_read_failed', 'error', DiagnosticLog.errorDetails(error));
+      }
       throw error;
     }
   }
