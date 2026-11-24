@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import RNFS from 'react-native-fs';
 import {
+  Alert,
   AppState,
   StyleSheet,
   View,
@@ -35,6 +36,8 @@ import { MessagingService } from '../services/MessagingService';
 import { FirebaseClient } from '../services/FirebaseClient';
 import { SignalE2EEEngine } from '../crypto/SignalE2EEEngine';
 import * as ScreenCapture from 'expo-screen-capture';
+import * as Clipboard from 'expo-clipboard';
+import { DiagnosticLog } from '../services/DiagnosticLog';
 
 interface MessengerScreenProps {
   roomId: string;
@@ -73,20 +76,49 @@ export const MessengerScreen: React.FC<MessengerScreenProps> = ({
   const [cameraModalVisible, setCameraModalVisible] = useState(false);
   const [moreMenuVisible, setMoreMenuVisible] = useState(false);
 
+  const handleCopyDiagnosticLog = async () => {
+    DiagnosticLog.record('diagnostic_copy_requested');
+    try {
+      const diagnosticText = DiagnosticLog.exportText({
+        platform: Platform.OS,
+        osVersion: String(Platform.Version),
+        appVersion: '1.0.0',
+      });
+      await Clipboard.setStringAsync(diagnosticText);
+      Alert.alert(
+        'Diagnostic log copied',
+        'The recent technical log is on your clipboard. Paste it into this chat so the error can be checked.'
+      );
+      DiagnosticLog.record('diagnostic_copy_succeeded');
+    } catch (error) {
+      DiagnosticLog.record(
+        'diagnostic_copy_failed',
+        'error',
+        DiagnosticLog.errorDetails(error)
+      );
+      Alert.alert('Could not copy log', 'Please try again.');
+    }
+  };
+
   useEffect(() => {
     let unsubscribe: (() => void) | undefined;
     let cancelled = false;
+    DiagnosticLog.record('messenger_initialization_started', 'info', {
+      platform: Platform.OS,
+    });
     (async () => {
       try {
         if (!roomId) throw new Error('Private pairing is not ready.');
         if (!FirebaseClient.currentUserId) throw new Error('Folio Notes is not signed in on this device.');
         await messaging.preparePrivatePairSession();
+        DiagnosticLog.record('messenger_secure_session_ready');
         void messaging.cleanupExpiredSnapAttachments().catch((error) =>
           console.warn('Could not clean expired Snap uploads', error)
         );
         if (cancelled) return;
         setConnectionState('connected');
         setConnectionError(null);
+        DiagnosticLog.record('messenger_connection_state_connected');
         const unsubscribeMessages = messaging.subscribeToEncryptedMessages(
           (message) => setMessages((prev) => {
             const existing = prev.find((item) => item.id === message.id);
@@ -95,12 +127,19 @@ export const MessengerScreen: React.FC<MessengerScreenProps> = ({
               ? { ...item, ...message, snapEvents: existing.snapEvents ?? [] }
               : item);
           }),
-          (error) => { setConnectionState('error'); setConnectionError(error.message); }
+          (error) => {
+            DiagnosticLog.record('encrypted_message_listener_failed', 'error', DiagnosticLog.errorDetails(error));
+            setConnectionState('error');
+            setConnectionError(error.message);
+          }
         );
         const unsubscribePresence = FirebaseClient.subscribeToPeerPresence(
           roomId,
           (pose) => setPeerPose(pose),
-          (error) => setConnectionError(error.message)
+          (error) => {
+            DiagnosticLog.record('peer_presence_listener_failed', 'error', DiagnosticLog.errorDetails(error));
+            setConnectionError(error.message);
+          }
         );
         unsubscribe = () => {
           unsubscribeMessages();
@@ -113,6 +152,11 @@ export const MessengerScreen: React.FC<MessengerScreenProps> = ({
         if (cancelled) return;
         setConnectionState('error');
         setConnectionError(error instanceof Error ? error.message : String(error));
+        DiagnosticLog.record(
+          'messenger_initialization_failed',
+          'error',
+          DiagnosticLog.errorDetails(error)
+        );
       }
     })();
     return () => { cancelled = true; unsubscribe?.(); };
@@ -236,6 +280,11 @@ export const MessengerScreen: React.FC<MessengerScreenProps> = ({
     } catch (error) {
       setConnectionState('error');
       setConnectionError(error instanceof Error ? error.message : String(error));
+      DiagnosticLog.record(
+        'encrypted_message_send_failed',
+        'error',
+        DiagnosticLog.errorDetails(error)
+      );
       throw error;
     }
   };
@@ -524,6 +573,15 @@ export const MessengerScreen: React.FC<MessengerScreenProps> = ({
               style={styles.moreItem}
             >
               <Text style={styles.moreItemText}>Send Disappearing Snap</Text>
+            </Pressable>
+            <Pressable
+              onPress={() => {
+                setMoreMenuVisible(false);
+                void handleCopyDiagnosticLog();
+              }}
+              style={styles.moreItem}
+            >
+              <Text style={styles.moreItemText}>Copy diagnostic log</Text>
             </Pressable>
             <Pressable
               onPress={() => {
