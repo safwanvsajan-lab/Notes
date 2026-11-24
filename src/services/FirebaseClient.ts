@@ -3,6 +3,7 @@ import firestore from '@react-native-firebase/firestore';
 import messaging from '@react-native-firebase/messaging';
 import { StickmanPose } from '../types';
 import { PublicPreKeyBundleDTO } from '../crypto/SignalE2EEEngine';
+import { DiagnosticLog } from './DiagnosticLog';
 
 export class FirebaseClient {
   static get currentUserId(): string | null {
@@ -52,26 +53,51 @@ export class FirebaseClient {
   static async publishPreKeyBundle(roomId: string, bundle: PublicPreKeyBundleDTO): Promise<void> {
     const uid = this.currentUserId;
     if (!uid || uid !== bundle.userId) throw new Error('Cannot publish a pre-key bundle for another user.');
-    await firestore().doc(`conversations/${roomId}/preKeyBundles/${uid}`).set({
-      userId: bundle.userId,
-      registrationId: bundle.registrationId,
-      deviceId: bundle.deviceId,
-      identityKeyBase64: bundle.identityKeyBase64,
-      signedPreKeyId: bundle.signedPreKeyId,
-      signedPreKeyPublicBase64: bundle.signedPreKeyPublicBase64,
-      signedPreKeySignatureBase64: bundle.signedPreKeySignatureBase64,
-      oneTimePreKeyId: bundle.oneTimePreKeyId,
-      oneTimePreKeyPublicBase64: bundle.oneTimePreKeyPublicBase64,
-      updatedAt: firestore.FieldValue.serverTimestamp(),
-    });
+    DiagnosticLog.record('firestore_local_prekey_write_started');
+    try {
+      await firestore().doc(`conversations/${roomId}/preKeyBundles/${uid}`).set({
+        userId: bundle.userId,
+        registrationId: bundle.registrationId,
+        deviceId: bundle.deviceId,
+        identityKeyBase64: bundle.identityKeyBase64,
+        signedPreKeyId: bundle.signedPreKeyId,
+        signedPreKeyPublicBase64: bundle.signedPreKeyPublicBase64,
+        signedPreKeySignatureBase64: bundle.signedPreKeySignatureBase64,
+        oneTimePreKeyId: bundle.oneTimePreKeyId,
+        oneTimePreKeyPublicBase64: bundle.oneTimePreKeyPublicBase64,
+        updatedAt: firestore.FieldValue.serverTimestamp(),
+      });
+      DiagnosticLog.record('firestore_local_prekey_write_succeeded');
+    } catch (error) {
+      DiagnosticLog.record('firestore_local_prekey_write_failed', 'error', DiagnosticLog.errorDetails(error));
+      throw error;
+    }
   }
 
   static async getPeerPreKeyBundle(roomId: string, peerUid: string): Promise<PublicPreKeyBundleDTO> {
     const config = await this.getPrivatePairConfig();
     if (!config.members.includes(peerUid) || peerUid === this.currentUserId) throw new Error('Invalid private-pair peer.');
-    const snap = await firestore().doc(`conversations/${roomId}/preKeyBundles/${peerUid}`).get();
-    if (!snap.exists) throw new Error('Peer has not published a pre-key bundle yet.');
-    return snap.data() as PublicPreKeyBundleDTO;
+    DiagnosticLog.record('firestore_peer_prekey_read_started');
+    try {
+      const snap = await firestore().doc(`conversations/${roomId}/preKeyBundles/${peerUid}`).get();
+      DiagnosticLog.record('firestore_peer_prekey_read_result', snap.exists ? 'info' : 'warn', {
+        found: snap.exists,
+      });
+      if (!snap.exists) throw new Error('Peer has not published a pre-key bundle yet.');
+
+      const data = snap.data() ?? {};
+      DiagnosticLog.record('firestore_peer_prekey_record_shape', 'info', {
+        recordHasUser: typeof data.userId === 'string',
+        recordHasRegistration: typeof data.registrationId === 'number',
+        recordHasIdentityField: typeof data.identityKeyBase64 === 'string' && data.identityKeyBase64.length > 0,
+        recordHasSignedPreKey: typeof data.signedPreKeyPublicBase64 === 'string' && data.signedPreKeyPublicBase64.length > 0,
+        recordHasOneTimePreKey: typeof data.oneTimePreKeyPublicBase64 === 'string' && data.oneTimePreKeyPublicBase64.length > 0,
+      });
+      return data as PublicPreKeyBundleDTO;
+    } catch (error) {
+      DiagnosticLog.record('firestore_peer_prekey_read_failed', 'error', DiagnosticLog.errorDetails(error));
+      throw error;
+    }
   }
 
   static async ensurePrivatePairRoom(roomId: string): Promise<void> {
