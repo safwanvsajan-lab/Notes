@@ -33,7 +33,7 @@ function redactText(value: string): string {
 
 function cleanDetails(details: Record<string, unknown> = {}): Record<string, string | number | boolean | null> {
   const safe: Record<string, string | number | boolean | null> = {};
-  const sensitiveField = /(authorization|token|password|secret|private.?key|cipher|plaintext|payload|email|uid|credential|pre.?key.?bytes)/i;
+  const sensitiveField = /(authorization|token|password|secret|private.?key|identity.?key|signed.?pre.?key|one.?time.?pre.?key|public.?key|cipher|plaintext|payload|email|uid|credential)/i;
 
   for (const [key, value] of Object.entries(details)) {
     if (sensitiveField.test(key)) {
