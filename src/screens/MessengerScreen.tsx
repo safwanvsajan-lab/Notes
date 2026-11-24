@@ -384,10 +384,10 @@ export const MessengerScreen: React.FC<MessengerScreenProps> = ({
     }
   };
 
-  const handleSendText = (text: string) => {
+  const handleSendText = async (text: string): Promise<void> => {
     const content = { kind: 'text' as const, text, replyTo: replyingTo || undefined, sentAtClientTimestamp: Date.now() };
+    await sendEncryptedContent(content);
     setReplyingTo(null);
-    void sendEncryptedContent(content).catch(() => undefined);
   };
 
   const handleSendVoice = (durationMs: number, waveformPeaks: number[]) => {
