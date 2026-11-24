@@ -90,8 +90,8 @@ export class FirebaseClient {
         recordHasUser: typeof data.userId === 'string',
         recordHasRegistration: typeof data.registrationId === 'number',
         recordHasIdentityField: typeof data.identityKeyBase64 === 'string' && data.identityKeyBase64.length > 0,
-        recordHasSignedPreKey: typeof data.signedPreKeyPublicBase64 === 'string' && data.signedPreKeyPublicBase64.length > 0,
-        recordHasOneTimePreKey: typeof data.oneTimePreKeyPublicBase64 === 'string' && data.oneTimePreKeyPublicBase64.length > 0,
+        recordHasSignedPublicField: typeof data.signedPreKeyPublicBase64 === 'string' && data.signedPreKeyPublicBase64.length > 0,
+        recordHasOneTimePublicField: typeof data.oneTimePreKeyPublicBase64 === 'string' && data.oneTimePreKeyPublicBase64.length > 0,
       });
       return data as PublicPreKeyBundleDTO;
     } catch (error) {
