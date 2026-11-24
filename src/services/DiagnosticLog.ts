@@ -18,16 +18,16 @@ const entries: string[] = [];
 
 function redactText(value: string): string {
   return value
-    .replace(/Bearer\\s+[A-Za-z0-9._~+\\/-]+=*/gi, 'Bearer [REDACTED]')
+    .replace(/Bearer\s+[A-Za-z0-9._~+\/-]+=*/gi, 'Bearer [REDACTED]')
     .replace(
-      /((?:password|secret|access[_-]?token|refresh[_-]?token|authorization|api[_-]?key|private[_-]?key|ciphertext|plaintext)\\s*[:=]\\s*)(?:"[^"]*"|'[^']*'|[^,\\s]+)/gi,
+      /((?:password|secret|access[_-]?token|refresh[_-]?token|authorization|api[_-]?key|private[_-]?key|ciphertext|plaintext)\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^,\s]+)/gi,
       '$1[REDACTED]'
     )
-    .replace(/\\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}\\b/gi, '[REDACTED_EMAIL]')
+    .replace(/\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi, '[REDACTED_EMAIL]')
     // Firebase UIDs and long opaque identifiers are not needed to diagnose stages.
-    .replace(/\\b[A-Za-z0-9_-]{24,}\\b/g, '[REDACTED_ID]')
+    .replace(/\b[A-Za-z0-9_-]{24,}\b/g, '[REDACTED_ID]')
     // Catch long base64-like values in native error messages or stack traces.
-    .replace(/\\b[A-Za-z0-9+/]{48,}={0,2}\\b/g, '[REDACTED_DATA]')
+    .replace(/\b[A-Za-z0-9+/]{48,}={0,2}\b/g, '[REDACTED_DATA]')
     .slice(0, 1800);
 }
 
@@ -98,6 +98,6 @@ export const DiagnosticLog = {
       `retainedEvents=${entries.length}`,
       '--- events ---',
     ];
-    return [...header, ...entries].join('\\n');
+    return [...header, ...entries].join('\n');
   },
 };
