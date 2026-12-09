@@ -13,6 +13,7 @@ jobs:
     runs-on: macos-15
     env:
       CI: "1"
+      EXPO_PUBLIC_PAIRING_API_URL: ${{ vars.PAIRING_API_URL }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
